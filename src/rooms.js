@@ -79,6 +79,7 @@ export function createRoom(settings = {}) {
     roundNumber: 0, // מספר הסבב הנוכחי (עולה בכל התחלת סבב)
     history: [],    // תוצאות לפי סבב: {round, word, outcome, deltas}
     usedWords: new Set(), // מילים שכבר יצאו בחדר — לא חוזרות עד שהמאגר נגמר
+    imposterLog: [],      // מי היה מתחזה ב-3 הסבבים האחרונים (להגרלה המשוקללת)
   };
   rooms.set(code, room);
   return room;
@@ -166,13 +167,17 @@ export function canStart(room) {
 }
 
 // מתחיל סבב חדש: בוחר מילה, מגריל מתחזים ומאפס הצבעות.
-// בחירת מתחזים בהגרלה משוקללת: מי שהיה מתחזה בסבב הקודם מקבל חצי סיכוי,
-// ומי שהיה לפני שני סבבים — שלושה רבעים. זה מונע רצפים של אותו מתחזה בלי
-// להפוך את זה לוודאות (שהייתה מסגירה מי בטוח "צוות" בסבב הבא).
+// בחירת מתחזים בהגרלה משוקללת לפי שלושת הסבבים האחרונים: מי שהיה מתחזה בסבב
+// הקודם מקבל פי 0.15 סיכוי, לפני שני סבבים פי 0.4, לפני שלושה פי 0.7. החלק
+// הכולל של כל שחקן נשאר שווה בדיוק; מה שיורד הוא רצפים (עם 2 מתחזים מתוך 5,
+// "לפחות אחד חוזר" ירד מ-70% בהגרלה רגילה ל-30%). לא מאפסים לגמרי — אחרת כולם
+// היו יודעים בוודאות שמי שהיה מתחזה בסבב הקודם הוא צוות.
+const RECENT_WEIGHTS = [0.15, 0.4, 0.7];
 function pickImposters(room, active, count) {
-  const last = new Set(room.history.at(-1)?.imposterIds || []);
-  const before = new Set(room.history.at(-2)?.imposterIds || []);
-  const pool = active.map((p) => ({ id: p.id, w: (last.has(p.id) ? 0.5 : 1) * (before.has(p.id) ? 0.75 : 1) }));
+  const log = room.imposterLog;
+  const weightOf = (id) => RECENT_WEIGHTS.reduce(
+    (w, factor, i) => (log[log.length - 1 - i]?.has(id) ? w * factor : w), 1);
+  const pool = active.map((p) => ({ id: p.id, w: weightOf(p.id) }));
   const chosen = new Set();
   for (let i = 0; i < count && pool.length; i++) {
     const total = pool.reduce((a, x) => a + x.w, 0);
@@ -182,6 +187,9 @@ function pickImposters(room, active, count) {
     chosen.add(pool[idx].id);
     pool.splice(idx, 1);
   }
+  // נרשם כבר בהגרלה (ולא בסיום הסבב), כך שגם סבב שהמנחה הפסיק באמצע נספר
+  log.push(chosen);
+  if (log.length > RECENT_WEIGHTS.length) log.shift();
   return chosen;
 }
 
